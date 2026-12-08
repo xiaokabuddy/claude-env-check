@@ -1,6 +1,6 @@
 # IP 检测 (IP Environment Check)
 
-一款面向 macOS 的轻量级本机 IP 与网络环境对照工具。提供 **零依赖原生 Mac App（~2 MB）** 与本地 Web 开发模式，在同一轮检测中并行对照 **浏览器 / 应用内网络**、**macOS 系统请求** 与 **检测进程（`curl`）** 的公网出口，并结合系统代理、DNS、Clash Verge / Mihomo 节点配置、本机时区与地区设置，帮助快速定位代理分流与环境差异。
+一款轻量级本机 IP 与网络环境对照工具，支持 **macOS（零依赖原生 App，约 3 MB）** 与 **Windows 10/11（一键脚本启动）**。在同一轮检测中并行对照 **浏览器**、**系统原生网络栈** 与 **检测进程（`curl`）** 的公网出口，并结合系统代理、DNS、Clash Verge / Mihomo 节点配置、本机时区与地区设置，帮助快速定位代理分流、IP 纯净度与环境差异。
 
 > 所有采集均为**本机只读**：不修改系统代理、DNS、路由或定位设置，不上传凭据或私有环境变量；本地接口仅监听 `127.0.0.1` 回环地址并校验同源短期会话。
 
@@ -49,6 +49,36 @@ npm run build:mac
 
 ---
 
+## 安装与使用（Windows 10 / 11）
+
+Windows 通过内置只读 PowerShell、`curl.exe` 与 Clash Verge Named Pipe（`\\.\pipe\verge-mihomo`）采集本机系统代理、DNS、路由、设备地区/时区、IPv6/UDP 诊断及三入口公网出口（目前暂未提供独立 `.exe` 安装包，通过 Node.js 一键启动）。
+
+### 环境要求
+- **Windows 10（1803+）或 Windows 11**（系统自带 PowerShell 与 `curl.exe`）
+- **Node.js**：20.19+（20.x）或 22.12+（推荐 LTS，前往 [nodejs.org](https://nodejs.org/) 下载安装）
+
+### 方式一：双击一键启动（推荐）
+1. 下载代码：点击仓库右上角 **Code → Download ZIP** 解压，或执行 `git clone https://github.com/xiaokabuddy/ip-environment-check.git`。
+2. 双击根目录下的 **`start-windows.bat`**：
+   - 首次运行会自动执行 `npm ci` 安装依赖；
+   - 启动完成后会自动打开浏览器访问 `http://127.0.0.1:4174/`；
+   - 关闭命令行窗口即停止本地服务。
+
+### 方式二：手动命令行运行（PowerShell / CMD）
+
+```powershell
+git clone https://github.com/xiaokabuddy/ip-environment-check.git
+cd ip-environment-check
+npm ci
+npm run dev -- --port 4174 --strictPort
+```
+
+随后在浏览器打开 `http://127.0.0.1:4174/` 即可使用。
+
+> **Windows 权限与安全说明**：所有系统信息均通过只读命令采集（注册表 `HKCU\...\Internet Settings`、系统 DNS/路由/网卡、`curl.exe`），不修改任何系统设置，也不需要管理员权限；本地桥接仅监听 `127.0.0.1` 回环地址。
+
+---
+
 ## 本地开发与测试
 
 ```sh
@@ -71,6 +101,7 @@ npm test
 ├── src/                  # React 界面、浏览器探测、报告组装、风险评分引擎
 ├── server/               # Vite 开发/预览模式使用的本机只读桥接服务
 ├── macos/                # 原生 Mac App（Swift WKWebView 壳、回环服务、采集器与图标生成）
+├── start-windows.bat     # Windows 一键安装依赖并启动脚本
 ├── scripts/              # Mac App / DMG 与 Sites 打包脚本
 ├── tests/                # 单元测试（评分、探针、代理链、安全边界与打包校验）
 └── docs/                 # 检测参数边界与评分规则说明

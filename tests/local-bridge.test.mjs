@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { createLocalBridge } from '../server/local-bridge.mjs';
-import { isPublicIP, mergeGeoResults, parseGeoProvider, parseInterfaces, parseProxy, parseResolvers, parseStunBindingResponse, proxyEnvironment, sanitizeProxy } from '../server/local-collector.mjs';
+import { isPublicIP, mergeGeoResults, parseGeoProvider, parseInterfaces, parseProxy, parseResolvers, parseStunBindingResponse, parseWindowsProxy, proxyEnvironment, sanitizeProxy } from '../server/local-collector.mjs';
 
 test('proxy credentials, PAC tokens, and malformed proxy values do not enter reports', () => {
   const sensitive = 'super-secret';
@@ -173,4 +173,30 @@ test('parseGeoProvider parses ipquery.io, ipwho.is, ipinfo.io, geojs.io, and ip.
   assert.equal(merged.privacy.status, 'complete');
   assert.equal(merged.privacy.proxy, true);
   assert.equal(merged.privacy.vpn, false);
+});
+
+test('parseWindowsProxy parses unified and per-protocol Windows proxy strings without leaking secrets', () => {
+  const unified = parseWindowsProxy({
+    proxyEnable: 1,
+    proxyServer: '127.0.0.1:7897',
+    proxyOverride: 'localhost;127.*;<local>',
+    autoConfigUrl: 'https://example.com/private.pac?token=secret-token',
+    autoDetect: true,
+  });
+  assert.equal(unified.find(r => r[0] === 'HTTP 代理')[1], '127.0.0.1:7897');
+  assert.equal(unified.find(r => r[0] === 'HTTPS 代理')[1], '127.0.0.1:7897');
+  assert.equal(unified.find(r => r[0] === '自动代理发现')[1], '已开启');
+  assert.equal(unified.find(r => r[0] === '代理绕过')[1], 'localhost, 127.*, <local>');
+  assert.ok(!JSON.stringify(unified).includes('secret-token'));
+
+  const perProto = parseWindowsProxy({
+    proxyEnable: 1,
+    proxyServer: 'http=127.0.0.1:7890;https=127.0.0.1:7891;socks=127.0.0.1:7892',
+  });
+  assert.equal(perProto.find(r => r[0] === 'HTTP 代理')[1], '127.0.0.1:7890');
+  assert.equal(perProto.find(r => r[0] === 'HTTPS 代理')[1], '127.0.0.1:7891');
+  assert.equal(perProto.find(r => r[0] === 'SOCKS 代理')[1], '127.0.0.1:7892');
+
+  const disabled = parseWindowsProxy({ proxyEnable: 0, proxyServer: '127.0.0.1:7897' });
+  assert.equal(disabled.find(r => r[0] === 'HTTPS 代理')[1], '未配置');
 });

@@ -11,6 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { collectProxyChain } from './proxy-chain.mjs';
 
 export const PROBE_TARGET = 'https://api.ipify.org?format=json';
+const isWindows = process.platform === 'win32';
+const CURL_BIN = isWindows ? 'curl.exe' : '/usr/bin/curl';
 const here = dirname(fileURLToPath(import.meta.url));
 let nativePromise;
 
@@ -25,7 +27,8 @@ export function execute(file, args, { signal, timeout = 15_000, env = process.en
 }
 
 export async function prepareNative() {
-  if (process.platform !== 'darwin') return { ready: false, error: '仅支持 macOS 本地采集' };
+  if (process.platform === 'win32') return { ready: true, platform: 'win32' };
+  if (process.platform !== 'darwin') return { ready: false, error: '仅支持 macOS 与 Windows 本地采集' };
   if (!nativePromise) nativePromise = (async () => {
     const source = join(here, 'native-probe.swift');
     const digest = createHash('sha256').update(await readFile(source)).digest('hex').slice(0, 16);
@@ -140,8 +143,169 @@ export function proxyEnvironment(env = process.env) {
 }
 
 async function curlJSON(url, { signal, timeout = 12 } = {}) {
-  const response = await execute('/usr/bin/curl', ['--disable', '--fail', '--silent', '--show-error', '--max-time', String(timeout), '--connect-timeout', '5', '--proto', '=https', '--max-redirs', '0', '--header', 'Cache-Control: no-cache', url], { signal, timeout: (timeout + 1) * 1000 });
+  const response = await execute(CURL_BIN, ['--disable', '--fail', '--silent', '--show-error', '--max-time', String(timeout), '--connect-timeout', '5', '--proto', '=https', '--max-redirs', '0', '--header', 'Cache-Control: no-cache', url], { signal, timeout: (timeout + 1) * 1000 });
   return JSON.parse(response);
+}
+
+/** Parse Windows HKCU Internet Settings proxy values safely without leaking credentials. */
+export function parseWindowsProxy(settings = {}) {
+  const enabled = Number(settings.proxyEnable) === 1;
+  const rawServer = typeof settings.proxyServer === 'string' ? settings.proxyServer.trim() : '';
+  const endpoints = { http: '未配置', https: '未配置', socks: '未配置' };
+  const active = { http: false, https: false, socks: false };
+  if (enabled && rawServer) {
+    if (rawServer.includes('=')) {
+      for (const part of rawServer.split(';')) {
+        const [protoRaw, valueRaw] = part.split('=').map(s => s.trim());
+        const proto = (protoRaw || '').toLowerCase();
+        if (!valueRaw) continue;
+        const clean = sanitizeProxy(valueRaw).replace(/^\w+:\/\//, '');
+        if (proto === 'http') { endpoints.http = clean; active.http = true; }
+        else if (proto === 'https') { endpoints.https = clean; active.https = true; }
+        else if (proto === 'socks' || proto === 'socks5') { endpoints.socks = clean; active.socks = true; }
+      }
+    } else {
+      const clean = sanitizeProxy(rawServer).replace(/^\w+:\/\//, '');
+      endpoints.http = clean; endpoints.https = clean;
+      active.http = true; active.https = true;
+    }
+  }
+  const pacRaw = typeof settings.autoConfigUrl === 'string' ? settings.autoConfigUrl.trim() : '';
+  const bypassRaw = typeof settings.proxyOverride === 'string' ? settings.proxyOverride.trim() : '';
+  const bypass = bypassRaw
+    ? bypassRaw.split(/[;,]/).map(s => s.trim()).filter(item => /^[\w.*<>:/,\-]+$/.test(item))
+    : [];
+  return [
+    ['HTTP 代理', endpoints.http, active.http ? 'mono' : 'muted'],
+    ['HTTPS 代理', endpoints.https, active.https ? 'mono' : 'muted'],
+    ['SOCKS 代理', endpoints.socks, active.socks ? 'mono' : 'muted'],
+    ['自动代理 PAC', pacRaw ? sanitizeProxy(pacRaw, { pac: true }) : '未配置', pacRaw ? '' : 'muted'],
+    ['自动代理发现', settings.autoDetect === true ? '已开启' : '已关闭'],
+    ['代理绕过', bypass.length ? bypass.join(', ') : '未配置', bypass.length ? 'mono' : 'muted'],
+  ];
+}
+
+const WINDOWS_COLLECT_SCRIPT = `
+$ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$reg = Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'
+$culture = [System.Globalization.CultureInfo]::CurrentUICulture
+$region = [System.Globalization.RegionInfo]::CurrentRegion
+$dns = @(Get-DnsClientServerAddress | Where-Object { $_.ServerAddresses } | ForEach-Object { $_.ServerAddresses } | Select-Object -Unique)
+$adapters = @(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { @{ name = $_.Name; desc = $_.InterfaceDescription; virtual = [bool]$_.Virtual } })
+$v4Route = (Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric,InterfaceMetric | Select-Object -First 1).InterfaceAlias
+$v6Route = (Get-NetRoute -DestinationPrefix '::/0' | Sort-Object RouteMetric,InterfaceMetric | Select-Object -First 1).InterfaceAlias
+$ipv6Addrs = @(Get-NetIPAddress -AddressFamily IPv6 | Where-Object { $_.AddressState -eq 'Preferred' } | ForEach-Object { $_.IPAddress })
+function Probe-Url($url, $timeoutSec) {
+  $sw = [System.Diagnostics.Stopwatch]::StartNew()
+  try {
+    $res = Invoke-RestMethod -Uri ($url + '&nonce=' + [guid]::NewGuid().ToString()) -TimeoutSec $timeoutSec -Headers @{ 'Cache-Control' = 'no-cache' }
+    $sw.Stop()
+    return @{ status = 'complete'; ip = [string]$res.ip; durationMs = [int]$sw.ElapsedMilliseconds }
+  } catch {
+    $sw.Stop()
+    $msg = $_.Exception.Message
+    $reason = if ($msg -match 'timed out|timeout') { 'timeout' } elseif ($msg -match 'resolve|name') { 'dns_failed' } elseif ($msg -match 'SSL|TLS|secure') { 'tls_failed' } else { 'connect_failed' }
+    return @{ status = 'failed'; reason = $reason; durationMs = [int]$sw.ElapsedMilliseconds }
+  }
+}
+$v4Probe = Probe-Url 'https://api.ipify.org?format=json' 12
+$v6Probe = Probe-Url 'https://api6.ipify.org?format=json' 6
+$out = @{
+  device = @{
+    locale = $culture.Name
+    regionCode = $region.TwoLetterISORegionName
+    language = $culture.DisplayName
+  }
+  proxy = @{
+    proxyEnable = $reg.ProxyEnable
+    proxyServer = $reg.ProxyServer
+    proxyOverride = $reg.ProxyOverride
+    autoConfigUrl = $reg.AutoConfigURL
+    autoDetect = ($reg.AutoDetect -eq 1)
+  }
+  dns = $dns
+  adapters = $adapters
+  v4Route = $v4Route
+  v6Route = $v6Route
+  ipv6Addrs = $ipv6Addrs
+  v4Probe = $v4Probe
+  v6Probe = $v6Probe
+}
+$out | ConvertTo-Json -Depth 6 -Compress
+`;
+
+async function collectWindows({ signal } = {}) {
+  const date = new Date().toISOString();
+  const errors = [];
+  const [psOut, terminal, nativeStun] = await Promise.all([
+    execute('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_COLLECT_SCRIPT], { signal, timeout: 22_000 }).catch(() => ''),
+    terminalProbe(signal),
+    probeStunUDP({ signal, timeoutMs: 3500 }),
+  ]);
+  let ps = {};
+  try { ps = JSON.parse(psOut); } catch { errors.push({ item: 'Windows 环境', message: signal?.aborted ? '已取消' : '未能读取系统信息' }); }
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  const offsetMin = -new Date().getTimezoneOffset();
+  const utcOffset = `UTC${offsetMin >= 0 ? '+' : '-'}${String(Math.floor(Math.abs(offsetMin) / 60)).padStart(2, '0')}:${String(Math.abs(offsetMin) % 60).padStart(2, '0')}`;
+  const regionCode = typeof ps.device?.regionCode === 'string' ? ps.device.regionCode.toUpperCase() : '';
+  let regionLabel = regionCode;
+  if (/^[A-Z]{2}$/.test(regionCode)) {
+    try { regionLabel = regionNames.of(regionCode); } catch { /* keep code */ }
+  }
+  const device = {
+    locale: ps.device?.locale || '',
+    regionCode,
+    region: regionLabel,
+    timeZone: tz,
+    utcOffset,
+    language: ps.device?.language || '',
+    languages: ps.device?.locale ? [ps.device.locale] : [],
+  };
+  const mac = ps.v4Probe?.status === 'complete' && isPublicIPv4(ps.v4Probe.ip)
+    ? { id: 'mac', name: '系统请求', status: 'complete', ip: ps.v4Probe.ip, target: PROBE_TARGET, addressFamily: 'IPv4', date, durationMs: ps.v4Probe.durationMs }
+    : { id: 'mac', name: '系统请求', status: 'failed', ip: null, target: PROBE_TARGET, addressFamily: 'IPv4', date, error: '系统请求失败或超时' };
+  const nativeIPv6Probe = ps.v6Probe?.status === 'complete' && isPublicIP(ps.v6Probe.ip)
+    ? { status: 'complete', ip: ps.v6Probe.ip, durationMs: ps.v6Probe.durationMs }
+    : ps.v6Probe ? { status: 'failed', reason: ps.v6Probe.reason || 'network_error', durationMs: ps.v6Probe.durationMs } : null;
+  const adapters = Array.isArray(ps.adapters) ? ps.adapters : [];
+  const tunnels = adapters.filter(a => /tun|tap|wireguard|clash|wintun|vpn/i.test(`${a.name || ''} ${a.desc || ''}`));
+  const physical = adapters.filter(a => !tunnels.includes(a) && !a.virtual);
+  const proxyRows = ps.proxy ? parseWindowsProxy(ps.proxy) : ['HTTP 代理', 'HTTPS 代理', 'SOCKS 代理', '自动代理 PAC', '自动代理发现', '代理绕过'].map(label => [label, '未能读取', 'muted']);
+  const connection = [
+    ['网络接入', physical.map(a => a.desc || a.name).filter(Boolean).join(' / ') || '未取得样本', physical.length ? '' : 'muted'],
+    ['物理接口', physical.map(a => a.name).filter(Boolean).join(', ') || '未取得样本', physical.length ? 'mono' : 'muted'],
+    ['隧道接口', tunnels.map(a => a.name).filter(Boolean).join(', ') || (adapters.length ? '未观察到' : '未能读取'), tunnels.length ? 'mono' : 'muted'],
+    ['IPv4 默认路由', ps.v4Route || '未取得样本', ps.v4Route ? 'mono' : 'muted'],
+    ...proxyRows,
+  ];
+  const dnsResolvers = [...new Set((Array.isArray(ps.dns) ? ps.dns : []).filter(ip => typeof ip === 'string' && isIP(ip.split('%')[0])))]
+    .map(ip => ({ ip, name: '系统配置' }));
+  const localHTTPSProxy = connection.find(row => row[0] === 'HTTPS 代理')?.[1]?.match(/^(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)$/);
+  const proxyChain = await collectProxyChain({ signal, expectedPort: localHTTPSProxy ? Number(localHTTPSProxy[1]) : undefined });
+  const hasPublicIPv6Address = Array.isArray(ps.ipv6Addrs) && ps.ipv6Addrs.some(addr => isPublicIP(String(addr).split('%')[0]));
+  const diagnostics = {
+    ipv6: {
+      hasPublicAddress: Array.isArray(ps.ipv6Addrs) ? hasPublicIPv6Address : null,
+      defaultRoute: ps.v6Route || null,
+      proxyConfigured: Boolean(localHTTPSProxy),
+      proxyIPv6Enabled: proxyChain?.capabilities?.ipv6 ?? null,
+      nativeProbe: nativeIPv6Probe,
+    },
+    webrtc: {
+      proxyUdpEnabled: proxyChain?.capabilities?.udp ?? null,
+      udpDisabledNodes: proxyChain?.capabilities?.udpDisabledNodes || [],
+      proxyTunEnabled: proxyChain?.capabilities?.tun ?? null,
+      nativeStun,
+    },
+  };
+  return {
+    id: randomUUID(), date, device, sources: [mac, terminal], connection, terminalProxy: proxyEnvironment(),
+    proxyChain, diagnostics, dnsResolvers,
+    dnsStatus: dnsResolvers.length ? 'configured' : 'unavailable',
+    dnsSummary: dnsResolvers.length ? `已读取 ${dnsResolvers.length} 个系统 DNS 地址` : '系统 DNS 未能读取',
+    errors,
+  };
 }
 
 async function terminalProbe(signal) {
@@ -238,6 +402,7 @@ export async function probeStunUDP({ signal, timeoutMs = 3500 } = {}) {
 }
 
 export async function collectLocal({ signal } = {}) {
+  if (isWindows) return collectWindows({ signal });
   const date = new Date().toISOString(), native = await prepareNative();
   const errors = [];
   const read = async (label, file, args) => {

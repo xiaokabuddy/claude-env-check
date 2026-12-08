@@ -17,8 +17,18 @@ function unavailable(error, checkedAt = new Date().toISOString(), capabilities =
   };
 }
 
-// These are local app-owned Unix sockets, never a URL supplied by a web page.
+// These are local app-owned Unix sockets (macOS/Linux) or Named Pipes (Windows),
+// never a URL supplied by a web page.
 async function discoverSocket() {
+  if (process.platform === 'win32') {
+    const pipePath = '\\\\.\\pipe\\verge-mihomo';
+    try {
+      await getJSON(pipePath, '/version');
+      return { path: pipePath };
+    } catch {
+      return { error: '未找到可读取的代理接口' };
+    }
+  }
   const uid = process.getuid?.();
   const candidates = [...new Set([
     Number.isInteger(uid) && `/var/run/clash-verge-service/users/${uid}/verge-mihomo.sock`,
