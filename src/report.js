@@ -83,6 +83,25 @@ function observedRows(rows, fallbackFields) {
   return Array.isArray(rows) && rows.length ? rows : unknownRows(fallbackFields, '未读取');
 }
 
+export function enrichWebRTC(rawRTC, intelligence) {
+  const rtc = rawRTC || { status: 'incomplete', candidates: [] };
+  return {
+    ...rtc,
+    candidates: (rtc.candidates || []).map(candidate => {
+      const geo = geoRecord(intelligence, candidate.address);
+      return {
+        ...candidate,
+        countryCode: geo?.countryCode || '',
+        location: geo ? [localizedCountry(geo.countryCode, geo.country), geo.city].filter(Boolean).join(' · ') : '',
+        geoSource: geo?.source,
+        geo: geo
+          ? { status: 'complete', ip: candidate.address, countryCode: geo.countryCode || '', source: geo.source, sourceUrl: geo.sourceUrl }
+          : { status: 'unknown' },
+      };
+    }),
+  };
+}
+
 /** Build solely from observations. No sample values or safe defaults fill gaps. */
 export function buildReport({ browser = {}, native = {}, intelligence = {} } = {}) {
   const report = createReport();
@@ -102,15 +121,7 @@ export function buildReport({ browser = {}, native = {}, intelligence = {} } = {
   const dnsStatus = native.dnsStatus || native.dns?.status || 'unavailable';
   const dnsSummary = dnsStatus === 'configured' ? `系统配置 · ${dnsResolvers.length} 个地址` : '系统 DNS 未读取';
   const ipv6 = applyGeo(browser.ipv6 || { status: 'failed' }, intelligence);
-  const rawRTC = browser.webRTC || { status: 'incomplete', candidates: [] };
-  const rtc = { ...rawRTC, candidates: (rawRTC.candidates || []).map(candidate => {
-    const geo = geoRecord(intelligence, candidate.address);
-    return { ...candidate, countryCode: geo?.countryCode || '',
-      location: geo ? [localizedCountry(geo.countryCode, geo.country), geo.city].filter(Boolean).join(' · ') : '',
-      geoSource: geo?.source,
-      geo: geo ? { status: 'complete', ip: candidate.address, countryCode: geo.countryCode || '', source: geo.source, sourceUrl: geo.sourceUrl } : { status: 'unknown' },
-    };
-  }) };
+  const rtc = enrichWebRTC(browser.webRTC, intelligence);
   const records = intelligence.records || intelligence.results || [];
   const queriedGeo = records.filter(record => record.ip === web.ip);
   const geoUnavailable = geoQueryFailed(intelligence, web.ip) ? '查询失败' : '未查询';

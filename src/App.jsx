@@ -16,7 +16,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import { createReport, formatCompactDate, formatReportTime, webRTCSummary } from './report';
-import { runDetection, collectWebRTC } from './probes';
+import { runDetection, retryWebRTCProbe } from './probes';
 import { evaluateRisk } from './risk';
 import { getFieldVisual, getEgressVisual } from './status';
 import { Status, CountryFlag, SectionTitle, FieldLabel, SourceLabel } from './ui';
@@ -929,7 +929,7 @@ export function App() {
     setRtcBusy(true);
     const reportId = report.id;
     try {
-      const result = await collectWebRTC({ signal: controller.signal });
+      const result = await retryWebRTCProbe({ signal: controller.signal, sessionId: report.sessionId });
       if (controller.signal.aborted) return;
       const update = previous => (previous.id === reportId ? { ...previous, webRTC: result, webRTCSummary: webRTCSummary(result, previous.webRTCDiagnostics) } : previous);
       setReport(update);

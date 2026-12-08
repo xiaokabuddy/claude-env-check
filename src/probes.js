@@ -1,4 +1,4 @@
-import { buildReport } from './report.js';
+import { buildReport, enrichWebRTC } from './report.js';
 
 export const IPV4_TARGET = 'https://api.ipify.org?format=json';
 export const IPV6_TARGET = 'https://api6.ipify.org?format=json';
@@ -207,4 +207,31 @@ export async function runDetection({ signal, onPhase = () => {} } = {}) {
   }
   throwIfAborted(signal);
   return buildReport({ browser, native, intelligence });
+}
+
+/** Retry WebRTC and re-query geolocation for any public candidates so regional risk flags stay accurate. */
+export async function retryWebRTCProbe({ signal, sessionId } = {}) {
+  const result = await collectWebRTC({ signal, sessionId });
+  throwIfAborted(signal);
+  const ips = [...new Set(
+    (result.candidates || []).map(candidate => candidate.address).filter(ip => isPublicIPv4(ip) || isPublicIPv6(ip)),
+  )].slice(0, 5);
+  if (!ips.length) return result;
+  try {
+    const session = await requestJSON('/api/local/session', { signal, timeoutMs: 15000 });
+    if (session?.token) {
+      const intelligence = await requestJSON('/api/local/intelligence', {
+        signal,
+        timeoutMs: 25000,
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Local-Token': session.token },
+        body: JSON.stringify({ ips }),
+      });
+      throwIfAborted(signal);
+      return enrichWebRTC(result, intelligence);
+    }
+  } catch {
+    throwIfAborted(signal);
+  }
+  return result;
 }

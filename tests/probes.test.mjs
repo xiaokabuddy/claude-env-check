@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createReport, buildReport, formatCompactDate } from '../src/report.js';
 import { ipv6Display, networkTypeDisplay, purityDisplay, rtcDisplay } from '../src/presentation.js';
-import { collectBrowser, collectWebRTC, runDetection, isPublicIPv4, isPublicIPv6, IPV4_TARGET, IPV6_TARGET } from '../src/probes.js';
+import { collectBrowser, collectWebRTC, retryWebRTCProbe, runDetection, isPublicIPv4, isPublicIPv6, IPV4_TARGET, IPV6_TARGET } from '../src/probes.js';
+import { evaluateRisk } from '../src/risk.js';
+import { getFieldVisual } from '../src/status.js';
 
 const json = value => ({ ok: true, json: async () => value });
 const originalFetch = globalThis.fetch;
@@ -299,4 +301,32 @@ test('IPv6 and WebRTC presentations surface factual diagnostic reasons without f
   assert.equal(purityDisplay({ score: 0, isDatacenter: true, isProxy: false, isVpn: false, isTor: false }, completeReport).tone, 'info');
   assert.equal(purityDisplay({ score: 66, isDatacenter: true, isProxy: true, isVpn: false, isTor: false }, completeReport).tone, 'warning');
   assert.equal(purityDisplay({ score: 88, isDatacenter: true, isProxy: true, isVpn: true, isTor: false }, completeReport).tone, 'critical');
+});
+
+test('retryWebRTCProbe enriches public candidates with geolocation so unsupported regions remain critical', async () => {
+  globalThis.RTCPeerConnection = class {
+    createDataChannel() {}
+    async createOffer() { return {}; }
+    async setLocalDescription() {
+      this.onicecandidate({ candidate: { type: 'srflx', address: '8.8.8.8', protocol: 'udp' } });
+      this.onicecandidate({ candidate: null });
+    }
+    close() {}
+  };
+  globalThis.fetch = async url => {
+    if (url === '/api/local/session') return json({ token: 'retry-token', ready: true });
+    if (url === '/api/local/intelligence') {
+      return json({
+        records: [{ ip: '8.8.8.8', status: 'complete', countryCode: 'CN', country: '中国大陆', city: '北京', source: 'ipquery.io', sourceUrl: 'https://ipquery.io/' }],
+      });
+    }
+    throw new Error(`Unexpected URL: ${url}`);
+  };
+  const rtc = await retryWebRTCProbe({ sessionId: 'retry-session' });
+  assert.equal(rtc.status, 'complete');
+  assert.equal(rtc.candidates[0].countryCode, 'CN');
+  assert.equal(rtc.candidates[0].geo.status, 'complete');
+  const fakeReport = { status: 'complete', webRTC: rtc };
+  const risk = evaluateRisk(fakeReport);
+  assert.equal(getFieldVisual(fakeReport, risk, 'network.webrtc').tone, 'critical');
 });
