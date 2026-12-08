@@ -1,0 +1,22 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+release/
+
+# macOS & editor artifacts
+.DS_Store
+*.app
+*.dmg
+*.log
+.vscode/
+.idea/
+
+# Environment & local secrets
+.env
+.env.*
+
+# Internal workspace / handoff files
+AGENTS.md
+HANDOFF.md
+.openai/
+design/
