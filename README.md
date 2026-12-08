@@ -24,7 +24,7 @@
 
 ### 方式一：下载或本地打包 `.dmg`
 - 支持 **macOS 13.0+（Apple Silicon & Intel 通用包）**，原生 Swift（`WKWebView` + 本机只读回环服务），**无需安装 Node.js 或 Xcode**。
-- 前往 [Releases](https://github.com/kk-cafe/ip-environment-check/releases/latest) 下载 `IP-Check-macOS-universal.dmg`，打开后将 **「IP 检测.app」** 拖入 `Applications`（应用程序）即可双击使用。
+- 前往 [Releases](https://github.com/xiaokabuddy/ip-environment-check/releases/latest) 下载 `IP-Check-macOS-universal.dmg`，打开后将 **「IP 检测.app」** 拖入 `Applications`（应用程序）即可双击使用。
 
 #### 首次打开提示“无法验证开发者 / 已损坏”怎么办？
 开源免费版本默认使用本地 Ad-hoc 签名（未购买 Apple Developer 公证证书），首次从网络下载后 macOS Gatekeeper 可能会拦截。可在终端执行以下任一方式放行：
