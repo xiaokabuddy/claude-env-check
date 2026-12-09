@@ -32,7 +32,7 @@ export async function prepareNative() {
   if (!nativePromise) nativePromise = (async () => {
     const source = join(here, 'native-probe.swift');
     const digest = createHash('sha256').update(await readFile(source)).digest('hex').slice(0, 16);
-    const cache = join(tmpdir(), `ip-environment-check-${process.getuid()}`);
+    const cache = join(tmpdir(), `claude-env-check-${process.getuid()}`);
     await mkdir(cache, { recursive: true, mode: 0o700 });
     await chmod(cache, 0o700);
     const executable = join(cache, `native-${process.arch}-${digest}`);

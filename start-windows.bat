@@ -21,7 +21,7 @@ if not exist "node_modules" (
 )
 
 echo.
-echo 正在启动 IP 检测本地服务 ^(http://127.0.0.1:4174/^)...
+echo 正在启动 Claude 环境检测本地服务 ^(http://127.0.0.1:4174/^)...
 echo 关闭本窗口即可停止服务。
 echo.
 start "" "http://127.0.0.1:4174/"

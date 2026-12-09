@@ -1,6 +1,6 @@
-# IP 检测 (IP Environment Check)
+# Claude 环境检测 (Claude Environment Check)
 
-一款轻量级本机 IP 与网络环境对照工具，支持 **macOS（零依赖原生 App，约 3 MB）** 与 **Windows 10/11（一键脚本启动）**。在同一轮检测中并行对照 **浏览器**、**系统原生网络栈** 与 **检测进程（`curl`）** 的公网出口，并结合系统代理、DNS、Clash Verge / Mihomo 节点配置、本机时区与地区设置，帮助快速定位代理分流、IP 纯净度与环境差异。
+一款面向 Claude / 海外 AI 日常使用场景的轻量级本机 IP 与网络环境检测工具，支持 **macOS（零依赖原生 App，约 3 MB）** 与 **Windows 10/11（一键脚本启动）**。在同一轮检测中并行对照 **浏览器**、**系统原生网络栈** 与 **检测进程（`curl`）** 的公网出口，并结合系统代理、DNS、Clash Verge / Mihomo 节点配置、本机时区与地区设置，帮助快速定位代理分流、IP 纯净度与环境差异。
 
 > 所有采集均为**本机只读**：不修改系统代理、DNS、路由或定位设置，不上传凭据或私有环境变量；本地接口仅监听 `127.0.0.1` 回环地址并校验同源短期会话。
 
@@ -24,7 +24,7 @@
 
 ### 方式一：下载或本地打包 `.dmg`
 - 支持 **macOS 13.0+（Apple Silicon & Intel 通用包）**，原生 Swift（`WKWebView` + 本机只读回环服务），**无需安装 Node.js 或 Xcode**。
-- 前往 [Releases](https://github.com/xiaokabuddy/ip-environment-check/releases/latest) 下载 `IP-Check-macOS-universal.dmg`，打开后将 **「IP 检测.app」** 拖入 `Applications`（应用程序）即可双击使用。
+- 前往 [Releases](https://github.com/xiaokabuddy/claude-env-check/releases/latest) 下载 `IP-Check-macOS-universal.dmg`，打开后将 **「IP 检测.app」** 拖入 `Applications`（应用程序）即可双击使用。
 
 #### 首次打开提示“无法验证开发者 / 已损坏”怎么办？
 开源免费版本默认使用本地 Ad-hoc 签名（未购买 Apple Developer 公证证书），首次从网络下载后 macOS Gatekeeper 可能会拦截。可在终端执行以下任一方式放行：
@@ -58,7 +58,7 @@ Windows 通过内置只读 PowerShell、`curl.exe` 与 Clash Verge Named Pipe（
 - **Node.js**：20.19+（20.x）或 22.12+（推荐 LTS，前往 [nodejs.org](https://nodejs.org/) 下载安装）
 
 ### 方式一：双击一键启动（推荐）
-1. 下载代码：点击仓库右上角 **Code → Download ZIP** 解压，或执行 `git clone https://github.com/xiaokabuddy/ip-environment-check.git`。
+1. 下载代码：点击仓库右上角 **Code → Download ZIP** 解压，或执行 `git clone https://github.com/xiaokabuddy/claude-env-check.git`。
 2. 双击根目录下的 **`start-windows.bat`**：
    - 首次运行会自动执行 `npm ci` 安装依赖；
    - 启动完成后会自动打开浏览器访问 `http://127.0.0.1:4174/`；
@@ -67,8 +67,8 @@ Windows 通过内置只读 PowerShell、`curl.exe` 与 Clash Verge Named Pipe（
 ### 方式二：手动命令行运行（PowerShell / CMD）
 
 ```powershell
-git clone https://github.com/xiaokabuddy/ip-environment-check.git
-cd ip-environment-check
+git clone https://github.com/xiaokabuddy/claude-env-check.git
+cd claude-env-check
 npm ci
 npm run dev -- --port 4174 --strictPort
 ```
